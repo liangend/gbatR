@@ -13,13 +13,18 @@
 #' @param covariates Optional numeric sample-by-covariate matrix. Row names
 #'   are sample IDs and are matched to expression before testing.
 #'
-#' @return A matrix of trans p-values. Rows = all expression genes, columns =
+#' @param return_beta If TRUE, return a list containing matched p-value and
+#'   beta matrices. Default FALSE preserves the p-value matrix return value.
+#'   Betas measure target expression on the tested outcome scale per one
+#'   sample SD increase in the cis-genetic predictor, conditional on covariates.
+#'
+#' @return A matrix of trans p-values, or a list with pvalues and beta matrices. Rows = all expression genes, columns =
 #'   tested predictor genes (those with sufficient cis signal). Row names are
 #'   expression gene IDs; column names are predictor gene IDs.
 #'
 #' @export
 compute_trans_pvals <- function(expr, blup_matrix, pearson_r, num_sv = 20,
-                                covariates = NULL) {
+                                covariates = NULL, return_beta = FALSE) {
   if (length(num_sv) != 1L || !is.finite(num_sv) ||
       num_sv != floor(num_sv) || num_sv < 0) {
     stop("num_sv must be a non-negative integer.")
@@ -39,6 +44,7 @@ compute_trans_pvals <- function(expr, blup_matrix, pearson_r, num_sv = 20,
   if (qr(design)$rank < ncol(design)) {
     stop("Covariates must be linearly independent and exclude an intercept.")
   }
+  all_beta <- NULL
   all_cor <- NULL
   coln <- NULL
 
@@ -85,14 +91,17 @@ compute_trans_pvals <- function(expr, blup_matrix, pearson_r, num_sv = 20,
       } else {
         stats::lm(rQN ~ covariates + g_norm)
       }
-      pvals_col <- sapply(summary(test),
-                          function(x) if ("g_norm" %in% rownames(x$coefficients)) {
-                            x$coefficients["g_norm", 4]
-                          } else {
-                            NA_real_
-                          })
+      summaries <- summary(test)
+      coefficients <- vapply(summaries, function(x) {
+        if ("g_norm" %in% rownames(x$coefficients)) {
+          x$coefficients["g_norm", c(1, 4)]
+        } else {
+          c(NA_real_, NA_real_)
+        }
+      }, numeric(2))
 
-      all_cor <- cbind(all_cor, pvals_col)
+      all_cor <- cbind(all_cor, coefficients[2, ])
+      all_beta <- cbind(all_beta, coefficients[1, ])
       coln <- c(coln, gene)
     }, error = function(e) {
       warning("Trans test failed for ", gene, ": ", conditionMessage(e),
@@ -101,11 +110,14 @@ compute_trans_pvals <- function(expr, blup_matrix, pearson_r, num_sv = 20,
   }
 
   if (is.null(all_cor)) {
-    return(matrix(nrow = ncol(expr), ncol = 0,
-                  dimnames = list(colnames(expr), NULL)))
+    all_cor <- matrix(nrow = ncol(expr), ncol = 0,
+                      dimnames = list(colnames(expr), NULL))
+    all_beta <- all_cor
+  } else {
+    dimnames(all_cor) <- list(colnames(expr), coln)
+    dimnames(all_beta) <- dimnames(all_cor)
   }
 
-  rownames(all_cor) <- colnames(expr)
-  colnames(all_cor) <- coln
+  if (return_beta) return(list(pvalues = all_cor, beta = all_beta))
   all_cor
 }
