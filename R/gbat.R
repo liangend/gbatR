@@ -27,6 +27,7 @@
 #' @param chromosomes Integer vector of chromosomes to analyse (default 1:22).
 #' @param pseudogenes Optional character vector of gene IDs to exclude.
 #' @param verbose Print progress messages (default TRUE).
+#' @param return_beta Save beta matrices alongside p-value matrices (default TRUE).
 #'
 #' @return A list with:
 #'   \item{expr}{Expression matrix used (samples x genes).}
@@ -48,7 +49,12 @@ run_gbat <- function(expr,
                      cis_window      = 1e5,
                      chromosomes     = 1:22,
                      pseudogenes     = NULL,
-                     verbose         = TRUE) {
+                     verbose         = TRUE,
+                     return_beta     = TRUE) {
+
+  if (!is.logical(return_beta) || length(return_beta) != 1L || is.na(return_beta)) {
+    stop("return_beta must be TRUE or FALSE.")
+  }
 
   if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE)
 
@@ -149,8 +155,8 @@ run_gbat <- function(expr,
                        row.names = FALSE, quote = FALSE, sep = "\t")
 
     trans <- compute_trans_pvals(expr, blup_out$blup, pr, num_sv = num_sv,
-                                 covariates = covariates, return_beta = TRUE)
-    pvals <- trans$pvalues
+                                 covariates = covariates, return_beta = return_beta)
+    pvals <- if (return_beta) trans$pvalues else trans
     if (ncol(pvals) == 0) {
       if (verbose) message("  Chr ", chr, ": trans p-value computation ",
                            "produced no results — SmartSVA may have failed ",
@@ -167,9 +173,11 @@ run_gbat <- function(expr,
                        file.path(output_dir, paste0("cor_chr", chr, ".txt")),
                        row.names = TRUE, col.names = colnames(pvals))
 
-    utils::write.table(trans$beta,
-                       file.path(output_dir, paste0("beta_chr", chr, ".txt")),
-                       row.names = TRUE, col.names = colnames(trans$beta))
+    if (return_beta) {
+      utils::write.table(trans$beta,
+                         file.path(output_dir, paste0("beta_chr", chr, ".txt")),
+                         row.names = TRUE, col.names = colnames(trans$beta))
+    }
 
     blup_all[[chr_str]]     <- blup_out$blup
     pearsonr_all[[chr_str]] <- pr
