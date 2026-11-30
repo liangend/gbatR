@@ -24,10 +24,8 @@ gbatR identifies trans-associations between genes by modelling the cis-genetic c
 
 | Package | Source | Role |
 |------------------------|------------------------|------------------------|
-| `limma` | Bioconductor | Quantile normalization |
 | `sva` | Bioconductor | Surrogate variable analysis |
 | `qvalue` | Bioconductor | FDR estimation |
-| `RNOmni` | CRAN | Rank-based inverse-normal transform |
 | `msm` | CRAN | Delta method for REML standard errors |
 | `SmartSVA` | CRAN | Fast SVA for trans p-value computation |
 | `phenix` | <https://mathgen.stats.ox.ac.uk/genetics_software/phenix/phenix.html> | Quantile normalization of residuals |
@@ -38,10 +36,10 @@ Install all dependencies:
 # Bioconductor packages
 if (!requireNamespace("BiocManager", quietly = TRUE))
   install.packages("BiocManager")
-BiocManager::install(c("limma", "sva", "qvalue"))
+BiocManager::install(c("sva", "qvalue"))
 
 # CRAN packages
-install.packages(c("RNOmni", "msm", "SmartSVA"))
+install.packages(c("msm", "SmartSVA"))
 
 # phenix package. Please download the package from the link provided above to a local path
 install.packages(path_to_phenix, repos = NULL, type="source")
@@ -80,9 +78,9 @@ library(gbat)
 
 ## Run the Full Pipeline in One Call
 
-`run_gbat()` executes steps 1–5 (normalization through p-value aggregation) and writes all intermediate results to `output_dir`. FDR computation and significant-gene extraction are then run separately (see below). The trans test estimates `num_sv` supervised SVs per predictor and uses all of them together with the supplied covariates for adjustment.
+`run_gbat()` executes surrogate-variable estimation through p-value aggregation and writes all intermediate results to `output_dir`. FDR computation and significant-gene extraction are then run separately (see below). The trans test estimates `num_sv` supervised SVs per predictor and uses all of them together with the supplied covariates for adjustment.
 
-`run_gbat()` accepts either normalized gene expression matrix or raw gene count matrix. When `expr` is a gene count matrix, `run_gbat()` can normalize the the matrix by setting `normalize = TRUE`. Under this case, `gene_info` must contain a column of `length` recording the gene length (the total number of nucleotides covered by its exons), which can be obtained through gene count software (e.g., featureCounts, htseq-count). The `length` information is required to calculate RPKM in the normalization procedure.
+`run_gbat()` requires a pre-normalized numeric expression matrix with individuals in rows and genes in columns. Normalize and filter expression before calling the package.
 
 ``` r
 library(gbat)
@@ -119,8 +117,7 @@ results <- run_gbat(
   plink_samples = keep_file,          # NULL if PLINK file contains the same IDs as expr. The ID order doesn't have to match with expr
   num_sv        = 3,                  # number of surrogated variables. default = 20
   cis_window    = 1e5,                # cis window around TSS to predict the gene expression
-  chromosomes   = 1:5,                # better to run one chr at a time in real data analysis
-  normalize     = FALSE               # set TRUE if expr is a raw count matrix
+  chromosomes   = 1:5                # better to run one chr at a time in real data analysis
 )
 ```
 
@@ -165,19 +162,6 @@ head(sig)
 ## Run the Pipeline Step by Step
 
 The same pipeline can be assembled from individual functions, which is useful for custom workflows.
-
-### Step 0 (optional) — Normalize raw counts
-
-Skip this step if `expr` is already normalized.
-
-``` r
-norm_out  <- normalize_counts(count_matrix, gene_info,
-                              min_cpm = 0.5, min_sample_frac = 0.5)
-expr      <- norm_out$expr       # samples × genes, quantile-normalized
-gene_info <- norm_out$gene_info  # filtered to expressed autosomal genes
-```
-
-`normalize_counts()` removes sex/mitochondrial genes, filters lowly expressed genes (CPM threshold), computes RPKM, and applies two rounds of quantile normalization.
 
 ### Step 1 — Surrogate variable analysis
 
@@ -313,3 +297,10 @@ One row per significant regulator–target pair, ordered by regulator chromosome
 | `target_chr` | Target gene chromosome |
 | `target_start` / `target_end` | Target gene genomic coordinates |
 | `pval` | GBAT trans p-value for this regulator–target pair |
+
+The pipeline also saves `beta_chr{N}.txt`, with target genes in rows and
+regulator genes in columns, matching `cor_chr{N}.txt`. Betas are conditional
+associations per one sample SD of the cis-genetic predictor, on the adjusted
+target-expression scale used in the trans regression. To obtain both matrices
+directly, use `compute_trans_pvals(..., return_beta = TRUE)` and access
+`$pvalues` and `$beta`.
