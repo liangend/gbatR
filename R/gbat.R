@@ -1,19 +1,11 @@
 #' Run the full GBAT trans-eQTL discovery pipeline
 #'
-#' Starting from a (pre-)normalized expression matrix, this function:
-#' 1. Optionally normalizes expression from raw counts (RPKM + double
-#'    quantile normalization). Skip by passing an already-normalized matrix
-#'    directly as `expr`.
-#' 2. Estimates surrogate variables (SVA).
-#' 3. For each chromosome, computes cross-validated BLUPs and Pearson R
-#'    diagnostics.
-#' 4. Computes trans p-values via SmartSVA residualization.
-#' 5. Aggregates inter-chromosomal p-values.
-#' 6. Computes genome-wide FDR thresholds with `qvalue`.
-#' 7. Returns significant trans-eQTL gene pairs.
+#' Starting from a normalized expression matrix, estimates surrogate variables,
+#' computes cis-genetic predictors, tests trans associations, and aggregates
+#' inter-chromosomal p-values. FDR and hit extraction are separate steps.
 #'
-#' @param expr Normalized expression matrix (samples x genes), **or** a raw
-#'   count matrix (genes x samples) when `normalize = TRUE`.
+#' @param expr Pre-normalized numeric expression matrix (samples x genes).
+#'   Row names must be individual IDs and column names must be gene IDs.
 #' @param gene_info Data frame of gene annotations. Must contain columns for
 #'   chromosome (`"chr"`), TSS position (`"start"`), and gene ID (specified
 #'   by `gene_col`). Chromosome values must be in `"chr1"` format.
@@ -33,19 +25,12 @@
 #' @param num_sv Number of SVs to estimate and use (default 20).
 #' @param cis_window Cis window around TSS in bp (default 100000).
 #' @param chromosomes Integer vector of chromosomes to analyse (default 1:22).
-#' @param normalize If `TRUE`, treat `expr` as a raw count matrix and run
-#'   [normalize_counts()] first. Requires `gene_info` to have a `length`
-#'   column. Default `FALSE`.
-#' @param min_cpm Minimum CPM for expression filter (only used when
-#'   `normalize = TRUE`, default 0.5).
-#' @param min_sample_frac Minimum sample fraction for expression filter (only
-#'   used when `normalize = TRUE`, default 0.5).
 #' @param pseudogenes Optional character vector of gene IDs to exclude.
 #' @param verbose Print progress messages (default TRUE).
 #'
 #' @return A list with:
 #'   \item{expr}{Expression matrix used (samples x genes).}
-#'   \item{gene_info}{Gene annotation (filtered if `normalize = TRUE`).}
+#'   \item{gene_info}{Gene annotation.}
 #'   \item{svs}{Surrogate variable matrix.}
 #'   \item{blup_results}{List of BLUP outputs, one entry per chromosome.}
 #'
@@ -62,26 +47,21 @@ run_gbat <- function(expr,
                      num_sv          = 20,
                      cis_window      = 1e5,
                      chromosomes     = 1:22,
-                     normalize       = FALSE,
-                     min_cpm         = 0.5,
-                     min_sample_frac = 0.5,
                      pseudogenes     = NULL,
                      verbose         = TRUE) {
 
   if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE)
 
-  # ---- Step 1: Normalize expression (optional) -----------------------------
-  if (normalize) {
-    if (verbose) message("[GBAT] Step 1: Normalizing expression...")
-    norm_out  <- normalize_counts(expr, gene_info,
-                                  min_cpm = min_cpm,
-                                  min_sample_frac = min_sample_frac)
-    expr      <- norm_out$expr
-    gene_info <- norm_out$gene_info
-    saveRDS(list(expr = expr, gene_info = gene_info),
-            file.path(output_dir, "expr_normalized.rds"))
-  } else {
-    if (verbose) message("[GBAT] Step 1: Using pre-normalized expression matrix.")
+  if (!is.matrix(expr) || !is.numeric(expr) ||
+      any(!is.finite(expr)) || nrow(expr) < 2L || ncol(expr) < 2L) {
+    stop("expr must be a finite, pre-normalized numeric matrix with samples ",
+         "in rows and genes in columns.")
+  }
+  if (is.null(rownames(expr)) || is.null(colnames(expr)) ||
+      anyNA(rownames(expr)) || anyNA(colnames(expr)) ||
+      any(!nzchar(rownames(expr))) || any(!nzchar(colnames(expr))) ||
+      anyDuplicated(rownames(expr)) || anyDuplicated(colnames(expr))) {
+    stop("expr must have unique, non-empty individual and gene IDs.")
   }
 
   covariates <- .align_covariates(covariates, expr)
@@ -168,8 +148,9 @@ run_gbat <- function(expr,
                        file.path(output_dir, paste0("pearsonR_chr", chr, ".txt")),
                        row.names = FALSE, quote = FALSE, sep = "\t")
 
-    pvals <- compute_trans_pvals(expr, blup_out$blup, pr, num_sv = num_sv,
-                                covariates = covariates)
+    trans <- compute_trans_pvals(expr, blup_out$blup, pr, num_sv = num_sv,
+                                 covariates = covariates, return_beta = TRUE)
+    pvals <- trans$pvalues
     if (ncol(pvals) == 0) {
       if (verbose) message("  Chr ", chr, ": trans p-value computation ",
                            "produced no results — SmartSVA may have failed ",
@@ -185,6 +166,10 @@ run_gbat <- function(expr,
     utils::write.table(pvals,
                        file.path(output_dir, paste0("cor_chr", chr, ".txt")),
                        row.names = TRUE, col.names = colnames(pvals))
+
+    utils::write.table(trans$beta,
+                       file.path(output_dir, paste0("beta_chr", chr, ".txt")),
+                       row.names = TRUE, col.names = colnames(trans$beta))
 
     blup_all[[chr_str]]     <- blup_out$blup
     pearsonr_all[[chr_str]] <- pr
