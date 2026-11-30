@@ -18,7 +18,3 @@ Imports:
     SmartSVA,
     qvalue,
     msm
-Remotes:
-    stephenslab/phenix
-Suggests:
-    parallel
