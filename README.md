@@ -298,9 +298,11 @@ One row per significant regulator–target pair, ordered by regulator chromosome
 | `target_start` / `target_end` | Target gene genomic coordinates |
 | `pval` | GBAT trans p-value for this regulator–target pair |
 
-The pipeline also saves `beta_chr{N}.txt`, with target genes in rows and
+With `run_gbat(..., return_beta = TRUE)` (the default), the pipeline also saves `beta_chr{N}.txt`, with target genes in rows and
 regulator genes in columns, matching `cor_chr{N}.txt`. Betas are conditional
 associations per one sample SD of the cis-genetic predictor, on the adjusted
 target-expression scale used in the trans regression. To obtain both matrices
 directly, use `compute_trans_pvals(..., return_beta = TRUE)` and access
 `$pvalues` and `$beta`.
+
+Set `return_beta = FALSE` in `run_gbat()` to generate p-value outputs only.
